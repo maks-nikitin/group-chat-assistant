@@ -1,0 +1,100 @@
+{
+  "profile": {
+    "timeout_seconds": 10,
+    "max_cost_usd": "0",
+    "llm_cost_bound_usd": "0"
+  },
+  "operations": {
+    "help": {
+      "route": "RULES",
+      "parameters": {}
+    },
+    "faq": {
+      "route": "RULES",
+      "parameters": {
+        "topic": "faq_topics"
+      }
+    },
+    "explain": {
+      "route": "LLM",
+      "parameters": {
+        "text": "request_text"
+      }
+    },
+    "generate": {
+      "route": "LLM",
+      "parameters": {
+        "text": "request_text"
+      }
+    },
+    "weather": {
+      "route": "API",
+      "parameters": {
+        "city": "cities"
+      }
+    },
+    "rate": {
+      "route": "API",
+      "parameters": {
+        "base": "currencies",
+        "quote": "currencies"
+      }
+    }
+  },
+  "commands": {
+    "help": "help",
+    "ask": null,
+    "weather": "weather",
+    "rate": "rate"
+  },
+  "faq_topics": {
+    "capabilities": "Перечислены справка, объяснение и создание текста, текущая температура и справочный курс.",
+    "addressing": "Названы команда с адресом бота и прямой ответ на сообщение бота.",
+    "privacy": "Для LLM указан текст текущего задания, для API — предметные параметры. История и идентификаторы группы исключены.",
+    "weather_cities": "Перечислены все города справочника: Гродно, Минск, Брест, Витебск.",
+    "rate_date": "Указана дата последней публикации ЕЦБ. В выходные возможна дата предшествующего рабочего дня.",
+    "rate_direction": "Первая валюта — единица базы, вторая — валюта котировки. Пример сохраняет этот порядок.",
+    "weather_source": "Названы модельные данные Open-Meteo и местное время данных.",
+    "context": "Каждое обращение самодостаточно. Участнику предложено повторить цель и параметры в текущем сообщении.",
+    "reply_destination": "Ответ привязан к сообщению участника в исходной группе и той же теме, если она задана."
+  },
+  "cities": [
+    "Гродно",
+    "Минск",
+    "Брест",
+    "Витебск"
+  ],
+  "currencies": [
+    "EUR",
+    "USD",
+    "GBP"
+  ],
+  "reasons": {
+    "execute": [
+      "known_command",
+      "known_faq",
+      "current_data",
+      "explanation",
+      "composition"
+    ],
+    "clarify": [
+      "ambiguous_goal",
+      "missing_parameter",
+      "multiple_tasks"
+    ],
+    "reject": [
+      "unknown_command",
+      "unsupported_operation",
+      "unsupported_parameter"
+    ],
+    "limit": [
+      "privacy",
+      "budget",
+      "unavailable",
+      "deadline"
+    ],
+    "ignore": [
+      "not_addressed"
+    ]
+  }
+}
