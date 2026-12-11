@@ -21,3 +21,6 @@ namespaces = false
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/integration"]
 addopts = "--strict-config --strict-markers"
+
+[tool.setuptools.data-files]
+"share/chat-assistant" = ["experiments/scenarios/catalog.json"]
