@@ -289,3 +289,38 @@ def test_gemini_respects_key_privacy_and_hard_budget(config: Settings) -> None:
     for policy, reason in [(EXTERNAL, "budget"), (RequestPolicy(), "privacy")]:
         outcome, calls = process(settings, TEXT, pytest.fail, policy)
         assert not calls and outcome.decision.reason_code == reason
+
+
+def test_external_queue_shares_deadline_and_rules_can_run(config: Settings) -> None:
+    async def run() -> None:
+        entered, release = asyncio.Event(), asyncio.Event()
+        calls = 0
+
+        async def slow(_: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            entered.set()
+            await release.wait()
+            return httpx.Response(200, json=WEATHER)
+
+        settings = config.model_copy(update={"max_external_requests": 1})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as client:
+            service = build_service(settings, client)
+            weather = Request("/weather Гродно", policy=EXTERNAL)
+            first = asyncio.create_task(service.process(weather))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                limited = Request(TEXT, policy=replace(EXTERNAL, timeout_seconds=0.025))
+                queued, rules = await asyncio.gather(
+                    service.process(limited), service.process(Request("/help")),
+                )
+                assert queued.decision.route == "LLM" and queued.result.status == "timeout"
+                assert queued.result.usage == Usage(external_calls=0)
+                assert rules.result.status == "success"
+            finally:
+                release.set()
+                completed = await first
+            assert completed.result.status == "success" and calls == 1
+            assert (await service.process(weather)).result.status == "success" and calls == 2
+
+    asyncio.run(run())

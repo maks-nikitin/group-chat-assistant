@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, HttpUrl, SecretStr
@@ -22,6 +23,8 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     request_timeout_seconds: float = Field(10, gt=0, allow_inf_nan=False)
     telegram_bot_token: SecretStr | None = None
+    sqlite_path: Path = Path("assistant.sqlite3")
+    max_external_requests: int = Field(4, gt=0)
     llm_provider: Literal["openrouter", "gemini"] = "openrouter"
     gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
     llm_api_key: SecretStr | None = None

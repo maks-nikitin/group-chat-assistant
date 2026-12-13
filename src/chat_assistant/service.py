@@ -3,6 +3,7 @@
 import asyncio
 import math
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
@@ -37,11 +38,13 @@ class Outcome:
 
 class AssistantService:
     def __init__(
-        self, router: Router, handlers: Mapping[Route, Handler], timeout_seconds: float
+        self, router: Router, handlers: Mapping[Route, Handler], timeout_seconds: float,
+        max_external_requests: int = 4,
     ) -> None:
         self.router = router
         self.handlers = dict(handlers)
         self.timeout_seconds = timeout_seconds
+        self.external_slots = asyncio.Semaphore(max_external_requests)
 
     async def process(self, request: Request) -> Outcome:
         loop = asyncio.get_running_loop()
@@ -84,13 +87,23 @@ class AssistantService:
             return ProcessingResult(
                 ProcessingStatus.TIMEOUT, "Время запроса истекло.", usage=local,
             )
+        waiting = route != Route.RULES
+        slot = self.external_slots if waiting else nullcontext()
         try:
             async with asyncio.timeout_at(deadline):
-                return await self.handlers[route].handle(
-                    operation, decision.parameters, remaining_seconds=remaining,
-                )
+                async with slot:
+                    remaining = deadline - asyncio.get_running_loop().time()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    waiting = False
+                    return await self.handlers[route].handle(
+                        operation, decision.parameters, remaining_seconds=remaining,
+                    )
         except TimeoutError:
-            return ProcessingResult(ProcessingStatus.TIMEOUT, "Время запроса истекло.")
+            return ProcessingResult(
+                ProcessingStatus.TIMEOUT, "Время запроса истекло.",
+                usage=local if waiting else None,
+            )
 
 
 def build_service(settings: Settings, client: httpx.AsyncClient) -> AssistantService:
@@ -115,4 +128,6 @@ def build_service(settings: Settings, client: httpx.AsyncClient) -> AssistantSer
         Route.RULES: RulesHandler(), Route.LLM: LLMHandler(provider),
         Route.API: ApiHandler(OpenMeteo(http), Frankfurter(http)),
     }
-    return AssistantService(Router(profiles), handlers, settings.request_timeout_seconds)
+    return AssistantService(
+        Router(profiles), handlers, settings.request_timeout_seconds, settings.max_external_requests,
+    )

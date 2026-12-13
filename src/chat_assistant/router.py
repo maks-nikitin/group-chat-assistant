@@ -13,6 +13,8 @@ from chat_assistant.contracts import (
 from chat_assistant.intents import Intent, classify, normalize, request_payload
 from chat_assistant.privacy import requires_local
 
+POLICY_VERSION = 1
+
 
 class Reliability(IntEnum):
     GENERATIVE = 1
