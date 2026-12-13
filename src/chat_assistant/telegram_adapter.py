@@ -68,8 +68,14 @@ def addressed_request(
         if target and target.casefold() != username.casefold():
             return None
         text = "/" + command[1] + command_text[command.end():]
-    elif not reply or command_text.startswith("/"):
+    elif command_text.startswith("/"):
         return None
+    else:
+        mention = re.compile(rf"(?<!\w)@{re.escape(username)}(?!\w)", re.IGNORECASE)
+        if mention.search(text):
+            text = mention.sub("", text).strip(" ,:")
+        elif not reply:
+            return None
     return Request(text, command=command[1] if command else None, policy=policy)
 
 
@@ -115,7 +121,9 @@ def build_dispatcher(
     return dispatcher
 
 
-async def run_polling(settings: Settings, *, allow_external: bool) -> None:
+async def run_polling(
+    settings: Settings, *, allow_external: bool, hybrid: bool = True,
+) -> None:
     if settings.telegram_bot_token is None:
         raise ValueError("Missing bot token.")
     async with (
@@ -128,7 +136,7 @@ async def run_polling(settings: Settings, *, allow_external: bool) -> None:
         if (await bot.get_webhook_info()).url:
             raise ValueError("An outgoing webhook is active.")
         dispatcher = build_dispatcher(
-            build_service(settings, client), SQLiteJournal(settings.sqlite_path),
+            build_service(settings, client, hybrid=hybrid, bot_username=identity.username), SQLiteJournal(settings.sqlite_path),
             identity.id, identity.username, allow_external=allow_external,
         )
         logger.info("Starting Telegram long polling.")

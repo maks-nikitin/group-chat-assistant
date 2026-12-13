@@ -14,7 +14,7 @@ from chat_assistant.settings import Settings
 async def run(text: str, external: bool) -> None:
     settings = Settings()
     async with httpx.AsyncClient() as client:
-        service = build_service(settings, client)
+        service = build_service(settings, client, hybrid=True)
         request = Request(text, policy=RequestPolicy(allow_external=external))
         outcome = await service.process(request)
     decision = outcome.decision

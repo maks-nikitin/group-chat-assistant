@@ -1,0 +1,3 @@
+# The corpus tests verify SHA-256 on the exact bytes of the frozen fixtures.
+experiments/scenarios/*.json text eol=lf
+experiments/scenarios/*.jsonl text eol=lf

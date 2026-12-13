@@ -14,6 +14,7 @@ from chat_assistant.clients.exchange import Frankfurter
 from chat_assistant.clients.gemini import Gemini
 from chat_assistant.clients.http import JsonClient
 from chat_assistant.clients.llm import OpenRouter
+from chat_assistant.clients.translate import MyMemory
 from chat_assistant.clients.weather import OpenMeteo
 from chat_assistant.contracts import (
     ProcessingResult, ProcessingStatus, Request, Route, RoutingAction, RoutingDecision, Usage,
@@ -22,6 +23,7 @@ from chat_assistant.handlers import Handler
 from chat_assistant.handlers.api import ApiHandler
 from chat_assistant.handlers.llm import LLMHandler
 from chat_assistant.handlers.rules import RulesHandler, local_reply
+from chat_assistant.hybrid import HybridRouter
 from chat_assistant.intents import normalize
 from chat_assistant.privacy import requires_local
 from chat_assistant.router import HandlerProfile, Reliability, Router
@@ -54,10 +56,13 @@ class AssistantService:
             limit = self.timeout_seconds
         elif math.isfinite(limit):
             limit = min(limit, self.timeout_seconds)
+        hybrid = isinstance(self.router, HybridRouter)
+        if hybrid:
+            request = self.router.prepare(request)
         policy = replace(request.policy, timeout_seconds=limit)
         decision = self.router.decide(replace(request, policy=policy))
         if decision.action != RoutingAction.EXECUTE:
-            return Outcome(decision, local_reply(decision), None, loop.time() - start)
+            return Outcome(decision, local_reply(decision, hybrid=hybrid), None, loop.time() - start)
         result = await self._execute(request, decision, start + limit)
         return Outcome(decision, result.text, result, loop.time() - start)
 
@@ -66,9 +71,10 @@ class AssistantService:
     ) -> ProcessingResult:
         route, operation = decision.route, decision.operation
         local = Usage(external_calls=0)
+        hybrid = isinstance(self.router, HybridRouter)
         if (
             route is None or operation is None
-            or not valid_parameters(operation, decision.parameters)
+            or not valid_parameters(operation, decision.parameters, geocode=hybrid)
             or route_for(operation) != route
         ):
             return ProcessingResult(
@@ -106,7 +112,9 @@ class AssistantService:
             )
 
 
-def build_service(settings: Settings, client: httpx.AsyncClient) -> AssistantService:
+def build_service(
+    settings: Settings, client: httpx.AsyncClient, *, hybrid: bool = False, bot_username: str = "имя_бота",
+) -> AssistantService:
     http = JsonClient(client, settings.network_timeout_seconds)
     if settings.llm_provider == "gemini":
         provider = Gemini(http, settings)
@@ -120,14 +128,16 @@ def build_service(settings: Settings, client: httpx.AsyncClient) -> AssistantSer
         cost_bound,
     )
     profiles = {
-        "explain": llm, "generate": llm,
+        "explain": llm, "generate": llm, "answer": llm,
+        "translate": HandlerProfile(True, Reliability.DOMAIN_SOURCE, Decimal(0)),
+        "byn_rate": HandlerProfile(settings.rate_enabled, Reliability.DOMAIN_SOURCE, Decimal(0)),
         "weather": HandlerProfile(settings.weather_enabled, Reliability.DOMAIN_SOURCE, Decimal(0)),
         "rate": HandlerProfile(settings.rate_enabled, Reliability.DOMAIN_SOURCE, Decimal(0)),
     }
     handlers: dict[Route, Handler] = {
-        Route.RULES: RulesHandler(), Route.LLM: LLMHandler(provider),
-        Route.API: ApiHandler(OpenMeteo(http), Frankfurter(http)),
+        Route.RULES: RulesHandler(hybrid=hybrid, username=bot_username), Route.LLM: LLMHandler(provider),
+        Route.API: ApiHandler(OpenMeteo(http), Frankfurter(http), MyMemory(http), geocode=hybrid),
     }
     return AssistantService(
-        Router(profiles), handlers, settings.request_timeout_seconds, settings.max_external_requests,
+        (HybridRouter if hybrid else Router)(profiles), handlers, settings.request_timeout_seconds, settings.max_external_requests,
     )

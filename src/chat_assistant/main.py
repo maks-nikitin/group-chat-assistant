@@ -15,6 +15,8 @@ def main() -> int:
     parser.add_argument("--telegram", action="store_true", help="Запустить long polling")
     parser.add_argument("--allow-external", action="store_true",
                         help="Разрешить внешнюю обработку адресованных запросов")
+    parser.add_argument("--rules-only", action="store_true",
+                        help="Базовый маршрутизатор без классификатора")
     args = parser.parse_args()
     try:
         settings = Settings()
@@ -40,7 +42,9 @@ def main() -> int:
         for handler in logging.getLogger().handlers:
             handler.addFilter(_safe_polling_log)
         try:
-            asyncio.run(run_polling(settings, allow_external=args.allow_external))
+            asyncio.run(run_polling(
+                settings, allow_external=args.allow_external, hybrid=not args.rules_only,
+            ))
         except (OSError, sqlite3.Error, TelegramAPIError, TokenValidationError, ValueError) as error:
             logger.error("Telegram startup failed (%s). Check token, network, webhook and SQLite path.",
                          type(error).__name__)

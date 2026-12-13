@@ -23,6 +23,7 @@ class RoutingAction(StrEnum):
 
 class ProcessingStatus(StrEnum):
     SUCCESS = "success"
+    NEEDS_CLARIFICATION = "needs_clarification"
     TIMEOUT = "timeout"
     ACCESS_DENIED = "access_denied"
     RATE_LIMITED = "rate_limited"

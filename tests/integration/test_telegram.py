@@ -117,7 +117,7 @@ def test_boundary_before_routing(group: GroupFixture, card: dict) -> None:
     update(1, "привет", reply_to=PERSON),
     update(1, "/weather@other_bot Минск", reply_to=OWN_BOT),
     update(1, None, reply_to=OWN_BOT, new_chat_title="private group"),
-    update(1, "Привет @" + BOT_NAME),
+    update(1, "Привет @someone_else"),
 ])
 def test_ignored_messages(group: GroupFixture, event: Update) -> None:
     asyncio.run(group.feed(event))
