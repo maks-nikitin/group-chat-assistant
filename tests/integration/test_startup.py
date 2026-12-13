@@ -45,3 +45,13 @@ def test_invalid_configuration_masks_value(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "Invalid configuration" in result.stderr
     assert "sensitive-invalid-value" not in result.stderr
+
+
+def test_demo_runs_local_and_respects_default_privacy(tmp_path: Path) -> None:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ASSISTANT_")}
+    for task, expected in [("/help", "execute RULES help"), ("/weather Гродно", "privacy")]:
+        result = subprocess.run(
+            [sys.executable, "-m", "chat_assistant.demo", task], cwd=tmp_path,
+            env=env, capture_output=True, text=True, timeout=10,
+        )
+        assert result.returncode == 0 and expected in result.stdout

@@ -2,7 +2,7 @@
 
 Курсовой проект по специальности «Искусственный интеллект», ГрГУ имени Янки Купалы. Участник группы Telegram сможет адресовать боту вопрос. Ассистент выберет один способ ответа — локальное правило, языковую модель или внешний сервис. Предмет исследования — насколько правильно он делает этот выбор и какой ответ получает участник.
 
-**Этап 4 завершён 11 декабря 2026 года.** Ядро выбирает RULES, LLM или API и объясняет выбор кодом причины. Локально работают справка, девять тем FAQ и ответы об уточнениях, отказах и ограничениях. Для погоды, курсов и текстовых задач можно проверить решение и точные аргументы будущего вызова. Точка входа по-прежнему выполняет проверку конфигурации. [Алгоритм и схема](docs/architecture.md#политика-маршрутизации)
+Ядро выбирает и выполняет один из трёх маршрутов. RULES отвечает на справочные вопросы. LLM объясняет явления и составляет тексты через выбранного провайдера — Google Gemini или OpenRouter. API получает текущую температуру и последний справочный курс ЕЦБ. Состояние реальных интеграций и дата последней проверки приведены в [журнале доступа](docs/access.md#проверка-программных-клиентов-этапа-5).
 
 ## Установка и запуск
 
@@ -26,29 +26,37 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-При настройках по умолчанию успешный запуск выводит `Local startup check passed.` с уровнем `INFO` и кодом завершения `0`. Команда с `pytest` запускает модульные и интеграционные проверки. Чтобы выбрать одну группу, передайте `tests/unit` или `tests/integration`. Тесты выполняются локально с временными настройками, реальным RULES и подстановочными профилями для сетевых операций. Зависимости для анализа экспериментов объявлены в дополнительной группе `analysis`.
+При настройках по умолчанию успешный запуск выводит `Local startup check passed.` с уровнем `INFO` и кодом завершения `0`. Команда с `pytest` запускает модульные и интеграционные проверки. Чтобы выбрать одну группу, передайте `tests/unit` или `tests/integration`. Тесты выполняются локально с временными настройками, реальными обработчиками и HTTPX MockTransport. Зависимости для анализа экспериментов объявлены в дополнительной группе `analysis`.
 
-## Как проверить маршрутизацию
+## Как выполнить запрос локально
 
-После установки выполните пример в Python из виртуального окружения.
+Запускайте из корня проекта. В Windows замените `.venv/bin/python` на `.\.venv\Scripts\python.exe`. Для OpenRouter заполните его ключ в локальном `.env` и используйте модель и адрес из `.env.example`. Для демонстрации выбран Google Gemini (`gemini-3.5-flash-lite`). Задайте его ключ в `GEMINI_API_KEY` локального `.env`. Для бесплатного запуска подтвердите Free Tier проекта этого ключа в Google AI Studio. Предметные сервисы доступны без ключей.
 
-```python
-from chat_assistant.contracts import Request, RequestPolicy
-from chat_assistant.router import Router
-
-router = Router()
-policy = RequestPolicy(allow_external=True)
-decision = router.decide(Request("Сколько долларов за один евро?", policy=policy))
-print(decision.route, decision.operation, dict(decision.parameters))
-# API rate {'base': 'EUR', 'quote': 'USD'}
-
-print(router.decide(Request("Сколько долларов за один евро?")).reason_code)
-# privacy
+```bash
+.venv/bin/python -m chat_assistant.demo '/help'
+ASSISTANT_LLM_PROVIDER=gemini .venv/bin/python -m chat_assistant.demo --allow-external '/ask Объясни в двух предложениях, почему образуется туман'
+ASSISTANT_LLM_PROVIDER=gemini .venv/bin/python -m chat_assistant.demo --allow-external '/ask Напиши приглашение на выставку'
+.venv/bin/python -m chat_assistant.demo --allow-external '/weather Гродно'
+.venv/bin/python -m chat_assistant.demo --allow-external '/rate EUR USD'
+.venv/bin/python -m chat_assistant.demo '/weather Гродно'
 ```
 
-`Router.decide` принимает одно адресованное обращение. При `execute` возвращаются операция и разрешённые параметры. Вызвать локальную справку можно через `await RulesHandler().handle("help", {}, remaining_seconds=1)` из модуля `chat_assistant.handlers.rules`. Функция `local_reply(decision)` из того же модуля возвращает русскую подсказку для `clarify`, `reject` и `limit`.
+Последняя команда демонстрирует локальное ограничение `limit/privacy`. CLI выводит действие, маршрут, операцию и причину, затем ответ и длительность. У выполненной операции также видны технический статус и доступный расход. `None` в статистике означает отсутствие сведений. HTTP 429 даёт `rate_limited` после выбора маршрута.
 
-Для повторения только проверок четвёртого этапа выполните `.venv/bin/python -m pytest -q tests/unit/test_router.py tests/unit/test_rules.py tests/integration/test_routing_scenarios.py`. Сценарная проверка сравнивает все поля решения на наборе разработки и адресованной части граничного набора. Контрольный прогон запланирован на этап 7.
+В PowerShell запуск демонстрации Gemini выглядит так:
+
+```powershell
+$env:ASSISTANT_LLM_PROVIDER = 'gemini'
+.\.venv\Scripts\python.exe -m chat_assistant.demo --allow-external '/ask Объясни в двух предложениях, почему образуется туман'
+```
+
+При проверке `LLM/explain` Google сообщил число токенов. Денежное начисление в ответе отсутствовало, поэтому CLI показывает `cost_amount=None`. [Измерение и ответ](docs/access.md#прямая-проверка-gemini-api)
+
+Для проверки только выбора вызовите `Router.decide(request)`. Для исполнения создайте клиент в `async with httpx.AsyncClient() as client`, соберите сервис через `build_service(Settings(), client)` из `chat_assistant.service` и вызовите `await service.process(request)`. Тем же входом пользуется CLI. Точечный офлайн-прогон интеграций:
+
+```bash
+.venv/bin/python -m pytest -q tests/unit/test_integrations.py tests/integration/test_service.py
+```
 
 ## Тестовый корпус
 
@@ -67,9 +75,14 @@ print(router.decide(Request("Сколько долларов за один ев�
 | Переменная | Назначение |
 |---|---|
 | `ASSISTANT_LOG_LEVEL` | Уровень журнала. По умолчанию `INFO`. |
-| `ASSISTANT_REQUEST_TIMEOUT_SECONDS` | Положительный лимит времени запроса в секундах для будущего исполнения. Значение `10` используется как техническое значение по умолчанию. |
+| `ASSISTANT_REQUEST_TIMEOUT_SECONDS` | Общий срок в секундах от начала маршрутизации, по умолчанию 10. Более короткий срок обращения имеет приоритет. |
 | `ASSISTANT_TELEGRAM_BOT_TOKEN` | Токен будущего адаптера Telegram. |
-| `ASSISTANT_LLM_API_KEY`, `ASSISTANT_LLM_MODEL`, `ASSISTANT_LLM_BASE_URL` | Необязательные настройки будущего LLM-клиента. |
+| `ASSISTANT_LLM_PROVIDER` | Явный выбор `openrouter` (по умолчанию) или `gemini`. Каждый запрос обслуживает один провайдер. |
+| `GEMINI_API_KEY` | Ключ Google для закреплённой модели `gemini-3.5-flash-lite` на официальном endpoint Google. |
+| `ASSISTANT_LLM_API_KEY`, `ASSISTANT_LLM_MODEL`, `ASSISTANT_LLM_BASE_URL` | Ключ, модель `meta/muse-ember-1.1:free` и базовый адрес `https://openrouter.ai/api/v1`. Эти три поля используются только для OpenRouter. |
+| `ASSISTANT_LLM_MAX_TOKENS` | Положительный лимит выходных токенов, по умолчанию 512. |
+| `ASSISTANT_NETWORK_TIMEOUT_SECONDS` | Тайм-аут каждой сетевой фазы HTTPX в секундах, по умолчанию 10 и в пределах оставшегося срока. |
+| `ASSISTANT_LLM_ENABLED`, `ASSISTANT_WEATHER_ENABLED`, `ASSISTANT_RATE_ENABLED` | Флаги интеграций. Значение `false` исключает соответствующие операции из выбора. По умолчанию все три флага включены. |
 
 Локальные файлы `.env` исключены из Git. При некорректной конфигурации команда записывает диагностическое сообщение без значений настроек и завершается с кодом `1`. Инструкция по получению ключей в BotFather и OpenRouter, образец `.env` и команды проверки доступа приведены в [руководстве по подключению сервисов](docs/access.md). Публичные запросы к Open-Meteo и Frankfurter выполняются без ключей в рамках описанного учебного режима.
 

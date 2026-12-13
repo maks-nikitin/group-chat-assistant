@@ -25,9 +25,19 @@ _SECRET = re.compile(
 )
 
 
+# Explicit Telegram identifiers pasted into a task are also delivery metadata.
+_CHAT_IDENTIFIER = re.compile(
+    r"\b(?:chat|user|sender|group|participant|message_thread)[ _-]?id\s*[:=]\s*-?\d+"
+    r"|(?<!\w)-100\d{8,}\b|(?<![\w/])@[a-z][a-z0-9_]{3,}\b", re.IGNORECASE,
+)
+
+
 def without_privacy_directives(normalized: str) -> str:
     return " ".join(_LOCAL_ONLY.sub(" ", normalized).split())
 
 
 def requires_local(normalized: str, original: str) -> bool:
-    return bool(_LOCAL_ONLY.search(normalized) or _SECRET.search(original))
+    return bool(
+        _LOCAL_ONLY.search(normalized) or _SECRET.search(original)
+        or _CHAT_IDENTIFIER.search(original)
+    )

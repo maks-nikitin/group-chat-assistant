@@ -3,6 +3,9 @@ from typing import Literal
 from pydantic import Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+FREE_MODEL = "meta/muse-ember-1.1:free"
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -19,6 +22,13 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     request_timeout_seconds: float = Field(10, gt=0, allow_inf_nan=False)
     telegram_bot_token: SecretStr | None = None
+    llm_provider: Literal["openrouter", "gemini"] = "openrouter"
+    gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
     llm_api_key: SecretStr | None = None
     llm_model: str | None = None
     llm_base_url: HttpUrl | None = None
+    llm_max_tokens: int = Field(512, gt=0)
+    network_timeout_seconds: float = Field(10, gt=0, allow_inf_nan=False)
+    llm_enabled: bool = True
+    weather_enabled: bool = True
+    rate_enabled: bool = True

@@ -1,0 +1,118 @@
+"""Execute one addressed request using its policy and one routing decision."""
+
+import asyncio
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+
+import httpx
+
+from chat_assistant.catalog import route_for, valid_parameters
+from chat_assistant.clients.exchange import Frankfurter
+from chat_assistant.clients.gemini import Gemini
+from chat_assistant.clients.http import JsonClient
+from chat_assistant.clients.llm import OpenRouter
+from chat_assistant.clients.weather import OpenMeteo
+from chat_assistant.contracts import (
+    ProcessingResult, ProcessingStatus, Request, Route, RoutingAction, RoutingDecision, Usage,
+)
+from chat_assistant.handlers import Handler
+from chat_assistant.handlers.api import ApiHandler
+from chat_assistant.handlers.llm import LLMHandler
+from chat_assistant.handlers.rules import RulesHandler, local_reply
+from chat_assistant.intents import normalize
+from chat_assistant.privacy import requires_local
+from chat_assistant.router import HandlerProfile, Reliability, Router
+from chat_assistant.settings import Settings
+
+
+@dataclass(frozen=True)
+class Outcome:
+    decision: RoutingDecision
+    text: str = field(repr=False)
+    result: ProcessingResult | None
+    elapsed_seconds: float
+
+
+class AssistantService:
+    def __init__(
+        self, router: Router, handlers: Mapping[Route, Handler], timeout_seconds: float
+    ) -> None:
+        self.router = router
+        self.handlers = dict(handlers)
+        self.timeout_seconds = timeout_seconds
+
+    async def process(self, request: Request) -> Outcome:
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        limit = request.policy.timeout_seconds
+        if limit is None:
+            limit = self.timeout_seconds
+        elif math.isfinite(limit):
+            limit = min(limit, self.timeout_seconds)
+        policy = replace(request.policy, timeout_seconds=limit)
+        decision = self.router.decide(replace(request, policy=policy))
+        if decision.action != RoutingAction.EXECUTE:
+            return Outcome(decision, local_reply(decision), None, loop.time() - start)
+        result = await self._execute(request, decision, start + limit)
+        return Outcome(decision, result.text, result, loop.time() - start)
+
+    async def _execute(
+        self, request: Request, decision: RoutingDecision, deadline: float,
+    ) -> ProcessingResult:
+        route, operation = decision.route, decision.operation
+        local = Usage(external_calls=0)
+        if (
+            route is None or operation is None
+            or not valid_parameters(operation, decision.parameters)
+            or route_for(operation) != route
+        ):
+            return ProcessingResult(
+                ProcessingStatus.INVALID_RESPONSE,
+                "Недопустимые параметры операции.", usage=local,
+            )
+        if route != Route.RULES and (
+            not request.policy.allow_external
+            or requires_local(normalize(request.text), request.text)
+        ):
+            return ProcessingResult(
+                ProcessingStatus.ACCESS_DENIED, "Внешняя передача запрещена.", usage=local,
+            )
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return ProcessingResult(
+                ProcessingStatus.TIMEOUT, "Время запроса истекло.", usage=local,
+            )
+        try:
+            async with asyncio.timeout_at(deadline):
+                return await self.handlers[route].handle(
+                    operation, decision.parameters, remaining_seconds=remaining,
+                )
+        except TimeoutError:
+            return ProcessingResult(ProcessingStatus.TIMEOUT, "Время запроса истекло.")
+
+
+def build_service(settings: Settings, client: httpx.AsyncClient) -> AssistantService:
+    http = JsonClient(client, settings.network_timeout_seconds)
+    if settings.llm_provider == "gemini":
+        provider = Gemini(http, settings)
+        # Google's request has no price ceiling. A hard budget needs a known bound.
+        cost_bound = None
+    else:
+        provider = OpenRouter(http, settings)
+        cost_bound = Decimal(0) if provider.available else None
+    llm = HandlerProfile(
+        provider.available, Reliability.GENERATIVE,
+        cost_bound,
+    )
+    profiles = {
+        "explain": llm, "generate": llm,
+        "weather": HandlerProfile(settings.weather_enabled, Reliability.DOMAIN_SOURCE, Decimal(0)),
+        "rate": HandlerProfile(settings.rate_enabled, Reliability.DOMAIN_SOURCE, Decimal(0)),
+    }
+    handlers: dict[Route, Handler] = {
+        Route.RULES: RulesHandler(), Route.LLM: LLMHandler(provider),
+        Route.API: ApiHandler(OpenMeteo(http), Frankfurter(http)),
+    }
+    return AssistantService(Router(profiles), handlers, settings.request_timeout_seconds)

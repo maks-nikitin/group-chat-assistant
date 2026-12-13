@@ -27,8 +27,8 @@ def test_settings_from_example_without_credentials(
     assert settings.request_timeout_seconds == 10
     assert settings.telegram_bot_token is None
     assert settings.llm_api_key is None
-    assert settings.llm_model is None
-    assert settings.llm_base_url is None
+    assert settings.llm_model == "meta/muse-ember-1.1:free"
+    assert str(settings.llm_base_url) == "https://openrouter.ai/api/v1"
 
 
 def test_environment_overrides_dotenv_and_secrets_are_masked(
@@ -57,3 +57,13 @@ def test_invalid_timeout_is_rejected(
 
     with pytest.raises(ValidationError, match="request_timeout_seconds"):
         Settings(_env_file=None)
+
+
+def test_google_key_loaded_from_dotenv_and_masked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("GEMINI_API_KEY=synthetic-google-key\nASSISTANT_LLM_PROVIDER=gemini\n")
+    settings = Settings(_env_file=dotenv)
+    assert settings.llm_provider == "gemini"
+    assert settings.gemini_api_key.get_secret_value() == "synthetic-google-key"
+    assert "synthetic-google-key" not in repr(settings) and settings.llm_api_key is None
